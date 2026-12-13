@@ -61,11 +61,14 @@ import {
 import {
   active,
   bytes,
+  canCancelUpload,
   editable,
   labels,
   platformOptions,
+  progressPercent,
+  progressSpeed,
+  publicationUploading,
   retryable,
-  transferRate,
   type Config,
   type Progress,
   type Task,
@@ -129,12 +132,40 @@ const titles = {
   account: "账号与连接",
   settings: "设置",
 };
-const progressSpeed = (progress?: Progress) => {
-  if (progress?.speed != null) return transferRate(progress.speed);
-  if (progress?.speed_ratio != null)
-    return `${progress.speed_ratio.toFixed(2)}×`;
-  return "";
-};
+function taskProgress(task: Task, progress: Record<string, Progress>, platform = "") {
+  const uploads = task.publications?.filter(
+    (pub) => publicationUploading(pub.status) && (!platform || pub.platform === platform),
+  );
+  if (uploads?.length) {
+    return uploads.map((pub) => progress[pub.publication_id]).find(
+      (sample) => sample && sample.run_id === task.run_id,
+    );
+  }
+  const sample = progress[task.task_id];
+  return active(task) && sample?.run_id === task.run_id ? sample : undefined;
+}
+
+function TaskRowProgress({ task, progressMap, platform }: {
+  task: Task;
+  progressMap: Record<string, Progress>;
+  platform: string;
+}) {
+  const progress = taskProgress(task, progressMap, platform);
+  const uploading = task.publications?.length
+    ? task.publications.some((pub) => publicationUploading(pub.status) && (!platform || pub.platform === platform))
+    : task.status === "uploading";
+  if (!progress && !uploading) return null;
+  const percent = progressPercent(progress);
+  const speed = progressSpeed(progress);
+  return (
+    <>
+      <span className="mini-progress">
+        <i className={percent ? "" : "indeterminate"} style={{ width: `${progress?.percent ?? 30}%` }} />
+      </span>
+      {(percent || speed) && <small className="progress-speed">{[percent, speed].filter(Boolean).join(" · ")}</small>}
+    </>
+  );
+}
 
 function Modal({
   title,
@@ -413,11 +444,19 @@ export default function App() {
         setQueueActive(event.payload.active || []);
       }
       if (event.event === "publication.changed") {
+        if (!publicationUploading(event.payload.status)) {
+          setProgress((old) => {
+            if (!old[event.payload.publication_id]) return old;
+            const next = { ...old };
+            delete next[event.payload.publication_id];
+            return next;
+          });
+        }
         void request<Task>("tasks.get", { task_id: event.payload.task_id })
           .then((next) => {
-            setSelected((old) => (old?.task_id === next.task_id ? next : old));
+            setSelected((old) => (old?.task_id === next.task_id && old.revision <= next.revision ? next : old));
             setTasks((old) =>
-              old.map((t) => (t.task_id === next.task_id ? next : t)),
+              old.map((t) => (t.task_id === next.task_id && t.revision <= next.revision ? next : t)),
             );
           })
           .catch(() => {});
@@ -444,11 +483,14 @@ export default function App() {
             ? { ...old, ...event.payload }
             : old,
         );
-        setProgress((old) => {
-          const next = { ...old };
-          delete next[event.payload.task_id];
-          return next;
-        });
+        if (before?.status !== event.payload.status || before?.run_id !== event.payload.run_id) {
+          setProgress((old) => {
+            if (!old[event.payload.task_id]) return old;
+            const next = { ...old };
+            delete next[event.payload.task_id];
+            return next;
+          });
+        }
       }
       if (
         event.event === "task.progress" &&
@@ -458,10 +500,7 @@ export default function App() {
       )
         setProgress((old) => ({
           ...old,
-          [event.payload.task_id]: event.payload,
-          ...(event.payload.publication_id
-            ? { [event.payload.publication_id]: event.payload }
-            : {}),
+          [event.payload.publication_id || event.payload.task_id]: event.payload,
         }));
       if (event.event === "auth.status") {
         setAuth((old: any) => ({
@@ -1274,24 +1313,7 @@ export default function App() {
                             </span>
                             <span>
                               <Status status={task.status} />
-                              {active(task) && progress[task.task_id] && (
-                                <>
-                                  <span className="mini-progress">
-                                    <i
-                                      style={{
-                                        width: `${progress[task.task_id].percent ?? 25}%`,
-                                      }}
-                                    />
-                                  </span>
-                                  {progressSpeed(progress[task.task_id]) && (
-                                    <small className="progress-speed">
-                                      {uiNode(
-                                        progressSpeed(progress[task.task_id]),
-                                      )}
-                                    </small>
-                                  )}
-                                </>
-                              )}
+                              <TaskRowProgress task={task} progressMap={progress} platform={taskPlatform} />
                             </span>
                             <time>
                               {uiNode(
@@ -1599,7 +1621,7 @@ export default function App() {
             task={selected}
             onDelete={deleteHistory}
             accounts={accountOptions}
-            progress={progress[selected.task_id]}
+            progress={taskProgress(selected, progress)}
             progressMap={progress}
             busy={busy}
             action={action}
@@ -2734,7 +2756,7 @@ function TaskDetail({
           progressMap={progressMap}
         />
       )}
-      {active(task) && (
+      {task.status !== "cancel_requested" && (active(task) || progress) && (
         <div className="detail-progress">
           <span>
             {uiNode(labels[progress?.stage || task.status])}
@@ -2757,9 +2779,7 @@ function TaskDetail({
           </span>
           <strong>
             {uiNode(
-              progress?.percent != null
-                ? `${progress.percent.toFixed(1)}%`
-                : "进行中",
+              progressPercent(progress) || "进行中",
             )}
           </strong>
           <div>
@@ -3272,7 +3292,7 @@ function TaskDetail({
               {uiText("准备修复素材")}
             </button>
           )}
-        {active(task) && task.status !== "uploading" && (
+        {((active(task) && task.status !== "uploading") || task.publications?.some(canCancelUpload)) && (
           <button
             className="secondary danger"
             disabled={busy || task.status === "cancel_requested"}
@@ -3283,11 +3303,13 @@ function TaskDetail({
                   { task_id: task.task_id },
                 );
                 await refresh();
-                showSuccess(
-                  result.status === "cancelled"
-                    ? "任务已取消，记录已保留。"
-                    : "已请求取消，素材会保留。",
-                );
+                if (result.status !== "submitted") {
+                  showSuccess(
+                    result.status === "cancelled"
+                      ? "任务已取消，记录已保留。"
+                      : "已请求取消，素材会保留。",
+                  );
+                }
               })
             }
           >
@@ -3811,7 +3833,7 @@ function Settings({
         </div>
       </section>
       <div className="save-row">
-        <span className="help">{uiText("任务运行期间不能修改全局设置。")}</span>
+        <span className="help">{uiText("任务运行期间仍可修改界面语言和主题。")}</span>
         <button
           className="primary"
           disabled={busy}

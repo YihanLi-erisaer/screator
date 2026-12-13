@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlparse
 from screator import __version__, bili_upload, youtube, translate, publications, history_transfer
 from screator.db import Task, TaskStore
 from screator.desktop_auth import LoginSession, account_status, validate_login
-from screator.desktop_settings import DesktopSettings, atomic_json
+from screator.desktop_settings import DISPLAY_SETTINGS, DesktopSettings, atomic_json
 from screator.exceptions import AppError
 from screator.process_manager import creation_options
 from screator.scheduler import Scheduler
@@ -381,11 +381,16 @@ class DesktopService:
     def update_settings(self, values):
         if not isinstance(values, dict): raise AppError("设置参数必须为对象。")
         with self.mutation:
-            self.ensure_idle()
-            if values.get("douyin_broker_url", self.config.values["douyin_broker_url"]) != self.config.values["douyin_broker_url"] and self.douyin.account():
+            current = self.config.values
+            changes = {key: value for key, value in values.items()
+                       if key not in current or type(value) is not type(current[key]) or value != current[key]}
+            if changes.keys() - DISPLAY_SETTINGS:
+                self.ensure_idle()
+            if "douyin_broker_url" in changes and self.douyin.account():
                 raise AppError("更换抖音授权服务前须先归档抖音账号。")
-            result = self.config.update(values)
-            self.apply_environment()
+            result = self.config.update(changes)
+            if changes.keys() & {"hwaccel", "validation_cache"}:
+                self.apply_environment()
             return result
 
     def set_key(self, value):
@@ -1020,18 +1025,19 @@ class DesktopService:
         return self.operation(operation_id, "publications.retry", action, {"publication_id": publication_id})
 
     def cancel_publication(self, publication_id):
-        with self.mutation, self.scheduler.guard:
+        with self.mutation, self.scheduler.guard, self.store.transaction():
             p = publications.get(self.store, publication_id)
-            if p["status"] in publications.INFLIGHT | publications.TERMINAL | {"submission_unknown"}:
-                raise AppError("此目标不能取消，请等待或核对结果。")
             root = self.scheduler.active.get(p["task_id"])
-            if root:
-                child = root.children.get(p["platform"])
-                if not child: raise AppError("共享素材准备阶段请取消整个任务。")
-                child.cancel.set()
-            publications.change(self.store, publication_id, status="cancelled", error="用户取消，素材保留。")
+            child = root.children.get(p["platform"]) if root else None
+            if p["status"] == "cancel_requested":
+                return {"requested": True, "cancelled": False}
+            if root and not child:
+                raise AppError("共享素材准备阶段请取消整个任务。")
+            if not self.scheduler.cancel_target(p, child):
+                raise AppError("此目标不能取消，请等待或核对结果。")
             publications.project(self.store, p["task_id"])
-            return {"cancelled": True}
+            for lane in self.scheduler.all_lanes(): lane.wake()
+            return {"requested": True, "cancelled": p["status"] != "uploading_media"}
 
     def abandon_publication(self, publication_id):
         with self.mutation, self.store.transaction():
@@ -1111,7 +1117,8 @@ class DesktopService:
                             continue
                         if task.status in {"partial_success", "submission_unknown"}:
                             pending = [p for p in pubs if p["status"] not in
-                                       publications.TERMINAL | publications.INFLIGHT | {"submission_unknown", "cancelled"}]
+                                       publications.TERMINAL | publications.INFLIGHT | {"submission_unknown", "cancelled"}
+                                       or publications.cancellable_upload(p)]
                             if not pending:
                                 result["skipped"] += 1
                                 continue

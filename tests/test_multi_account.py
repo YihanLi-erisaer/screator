@@ -248,6 +248,34 @@ class MultiAccountTests(unittest.TestCase):
                 upload.assert_not_called()
             self.assertEqual(self.service.task(tid).status, "cancelled")
 
+    def test_cancel_live_bili_upload_stops_child_and_keeps_assets_for_reconciliation(self):
+        entered = threading.Event()
+        pids = []
+
+        def upload(*args, on_started, **kwargs):
+            def started(pid):
+                on_started(pid)
+                pids.append(pid)
+                entered.set()
+
+            bili_upload._run_logged([sys.executable, "-c", "import time; time.sleep(60)"],
+                                    on_started=started, progress_total=1000)
+
+        with self.mocks(), patch.object(bili_upload, "upload", side_effect=upload):
+            identity = self.create(mode="auto")["task_id"]
+            self.assertTrue(entered.wait(4))
+            video = Path(self.service.task(identity).video_path)
+            self.assertEqual(self.service.cancel(identity)["status"], "cancel_requested")
+            self.wait_idle()
+            self.assertFalse(process_alive(pids[0]))
+            self.assertTrue(video.is_file())
+            self.assertEqual(self.service.task(identity).status, "submission_unknown")
+            pub = publications.for_platform(self.service.store, identity, "bilibili")
+            self.assertEqual(pub["status"], "submission_unknown")
+            outcome = self.service.store._conn.execute(
+                "SELECT outcome FROM upload_attempts WHERE task_id=?", (identity,)).fetchone()[0]
+            self.assertEqual(outcome, "unknown")
+
     def test_uid_cooldown_and_corrupt_marker_do_not_start_upload(self):
         with self.mocks():
             tid = self.create()["task_id"]

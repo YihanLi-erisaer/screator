@@ -182,7 +182,7 @@
   "仅 CPU": "CPU only",
   "复用完整校验缓存": "Reuse full validation cache",
   "仍检查整文件 SHA-256，命中后跳过重复解码。": "Always check the full-file SHA-256. Skip repeat decoding on a cache hit.",
-  "任务运行期间不能修改全局设置。": "Global settings cannot change while tasks are running.",
+  "任务运行期间仍可修改界面语言和主题。": "You can change the display language and theme while tasks are running.",
   "设置已保存。": "Settings saved.",
   "保存设置": "Save settings",
   "待检测": "Not checked",

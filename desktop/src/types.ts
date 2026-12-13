@@ -123,7 +123,8 @@ export interface Progress {
   run_id?: string;
   stage: string;
   percent?: number | null;
-  speed?: number;
+  speed?: number | null;
+  estimated?: boolean;
   speed_ratio?: number;
   eta?: number;
   remaining?: number;
@@ -211,6 +212,20 @@ export function transferRate(value: number) {
   if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB/s`;
   if (value >= 1024) return `${(value / 1024).toFixed(1)} KB/s`;
   return `${Math.round(value)} B/s`;
+}
+export const publicationUploading = (status: string) =>
+  status === "uploading_media" || status === "creating";
+export const canCancelUpload = (pub: Publication) =>
+  pub.platform === "bilibili" && pub.status === "uploading_media";
+export const progressPercent = (progress?: Progress) =>
+  progress?.percent == null
+    ? ""
+    : `${progress.estimated ? "≈" : ""}${progress.percent.toFixed(1)}%`;
+export function progressSpeed(progress?: Progress) {
+  if (progress?.speed != null && progress.speed >= 1)
+    return `${progress.estimated ? "≈" : ""}${transferRate(progress.speed)}`;
+  if (progress?.speed_ratio != null) return `${progress.speed_ratio.toFixed(2)}×`;
+  return "";
 }
 export interface BiliAccount {
   account_id: string;

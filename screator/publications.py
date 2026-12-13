@@ -7,8 +7,12 @@ from screator.db import _now
 from screator.exceptions import AppError
 
 TERMINAL = {"submitted", "abandoned"}
-INFLIGHT = {"uploading_media", "creating"}
+INFLIGHT = {"uploading_media", "creating", "cancel_requested"}
 PLATFORMS = {"bilibili", "douyin", "acfun", "youtube", "twitter", "facebook", "tiktok", "xiaohongshu"}
+
+
+def cancellable_upload(publication):
+    return publication["platform"] == "bilibili" and publication["status"] == "uploading_media"
 
 
 def migrate_xiaohongshu(store):
@@ -274,7 +278,8 @@ def change(store, publication_id, **values):
     with store.transaction() as db:
         p = get(store, publication_id)
         db.execute("UPDATE task_publications SET " + ",".join(f"{k}=?" for k in values) + ",revision=revision+1 WHERE publication_id=?", (*values.values(), publication_id))
-        store._events.append(("publication.changed", {"task_id": p["task_id"], "publication_id": publication_id}))
+        store._events.append(("publication.changed", {"task_id": p["task_id"], "publication_id": publication_id,
+                                                     "status": values.get("status", p["status"])}))
 
 
 def for_platform(store, task_id, platform):
@@ -289,7 +294,8 @@ def project(store, task_id):
         if "submission_unknown" in states: status = "submission_unknown"
         elif states <= TERMINAL: status = "submitted" if states == {"submitted"} else "completed_with_abandon"
         elif "submitted" in states: status = "partial_success"
-        elif states & INFLIGHT: status = "uploading"
+        elif states & {"uploading_media", "creating"}: status = "uploading"
+        elif "cancel_requested" in states: status = "cancel_requested"
         elif states & {"queued", "waiting"}: status = "queued_upload"
         elif states <= {"ready", "blocked_validation"} and "ready" in states: status = "ready"
         elif "failed" in states or "blocked_validation" in states: status = "failed"

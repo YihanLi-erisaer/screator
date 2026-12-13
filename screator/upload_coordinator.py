@@ -109,11 +109,20 @@ class UploadCoordinator:
 
             def on_started(pid):
                 nonlocal started
-                started = True
-                atomic_json(marker, {"inflight": attempt_id, "owner_pid": os.getpid(), "task_id": task.task_id,
-                                     **({"child_pid": pid} if pid is not None else {})})
                 with self.store.transaction() as conn:
+                    if task.source_kind == "image_post":
+                        # Image upload is cancellable until the create request is committed locally.
+                        events.check_cancelled()
+                        if pub:
+                            publications.change(self.store, pub["publication_id"], status="creating")
+                    started = True
+                    atomic_json(marker, {"inflight": attempt_id, "owner_pid": os.getpid(), "task_id": task.task_id,
+                                         **({"child_pid": pid} if pid is not None else {})})
                     conn.execute("UPDATE upload_attempts SET command_started_at=? WHERE attempt_id=?", (_now(), attempt_id))
+                if task.source_kind == "image_post":
+                    report = events.capture_progress("creating")
+                    if report:
+                        report(percent=100)
 
             if task.source_kind == "image_post":
                 bv = image_posts.upload(task, renewed, on_started=on_started)
@@ -142,7 +151,13 @@ class UploadCoordinator:
             with self.store.transaction() as conn:
                 conn.execute("UPDATE upload_attempts SET outcome=?,ended_at=?,error=? WHERE attempt_id=?",
                              ("rejected" if rejected else "unknown" if started else "not_started", _now(), type(exc).__name__, attempt_id))
-                if started and not rejected:
+                if rejected:
+                    if pub:
+                        publications.change(self.store, pub["publication_id"], status="failed", error=str(exc))
+                        publications.project(self.store, task.task_id)
+                    else:
+                        self.store.update(task.task_id, status="failed", error=str(exc))
+                elif started:
                     pub = publications.for_platform(self.store, task.task_id, "bilibili")
                     if pub: publications.change(self.store, pub["publication_id"], status="submitted" if bv else "submission_unknown", remote_id=bv, error="" if bv else "请核对创作中心。")
                     self.store.update(task.task_id, status="submitted" if bv else "submission_unknown", bv_id=bv,

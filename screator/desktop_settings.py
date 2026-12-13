@@ -11,6 +11,8 @@ from screator.exceptions import AppError
 from screator.translation.config import DEFAULTS, validate as validate_translation, legacy_snapshot
 from screator.media import VALIDATION_HWACCELS
 
+DISPLAY_SETTINGS = {"theme", "ui_language"}
+
 
 def atomic_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,22 +127,24 @@ class DesktopSettings:
             raise AppError("请填写有效标签（不超过 200 字）。")
         if type(merged["validation_cache"]) is not bool:
             raise AppError("校验缓存必须为开关值。")
-        if not isinstance(merged["work_dir"], str) or not Path(merged["work_dir"]).is_absolute():
-            raise AppError("工作目录必须为绝对路径。")
-        target = Path(merged["work_dir"]).resolve()
-        if target == target.parent:
-            raise AppError("请选择专用工作文件夹，不能使用磁盘根目录。")
-        merged["work_dir"] = str(target)
+        if "work_dir" in incoming:
+            if not isinstance(merged["work_dir"], str) or not Path(merged["work_dir"]).is_absolute():
+                raise AppError("工作目录必须为绝对路径。")
+            target = Path(merged["work_dir"]).resolve()
+            if target == target.parent:
+                raise AppError("请选择专用工作文件夹，不能使用磁盘根目录。")
+            merged["work_dir"] = str(target)
         return merged
 
     def update(self, incoming):
         value = self.validate(incoming)
-        folder = Path(value["work_dir"])
-        folder.mkdir(parents=True, exist_ok=True)
-        probe = folder / ".screator-write-test"
-        with open(probe, "xb") as handle:
-            handle.write(b"ok")
-        probe.unlink()
+        if incoming.keys() - DISPLAY_SETTINGS:
+            folder = Path(value["work_dir"])
+            folder.mkdir(parents=True, exist_ok=True)
+            probe = folder / ".screator-write-test"
+            with open(probe, "xb") as handle:
+                handle.write(b"ok")
+            probe.unlink()
         atomic_json(self.path, value)
         self.values = value
         self.translation_upgrade_notice = False

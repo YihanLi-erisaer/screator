@@ -244,7 +244,7 @@ class Scheduler:
                             continue
                     acfun_uncertain = p["platform"] == "acfun" and p["status"] == "uploading_media" and bool(
                         self.store._conn.execute("SELECT 1 FROM acfun_attempts WHERE publication_id=? AND phase IN ('creating_video','cover','creating')", (p["publication_id"],)).fetchone())
-                    if p["status"] in ("creating", "submission_unknown") or p["platform"] == "bilibili" and p["status"] == "uploading_media" or acfun_uncertain:
+                    if p["status"] in ("creating", "submission_unknown") or p["platform"] == "bilibili" and p["status"] in publications.INFLIGHT or acfun_uncertain:
                         publications.change(self.store, p["publication_id"], status="submission_unknown", error="上次投稿结果待核对，不会自动重投。")
                     elif p["status"] not in publications.TERMINAL | {"ready", "failed", "cancelled", "interrupted", "blocked_validation"}:
                         publications.change(self.store, p["publication_id"], status="interrupted", error="上次运行中断，请手动继续。")
@@ -256,7 +256,7 @@ class Scheduler:
                 continue
             saved = self.store.get_job(task.task_id) or {}
             bili = publications.for_platform(self.store, task.task_id, "bilibili")
-            if task.status in ("uploading", "submission_unknown") or task.status == "submitted" and not task.bv_id:
+            if task.status in ("uploading", "submission_unknown") or (bili and bili["status"] in publications.INFLIGHT) or task.status == "submitted" and not task.bv_id:
                 if bili and bili["status"] in publications.INFLIGHT:
                     publications.change(self.store, bili["publication_id"], status="submission_unknown",
                                         error="上次投稿结果待核对，不会自动重投。")
@@ -421,34 +421,46 @@ class Scheduler:
         self.persist(item)
         self._put(item)
 
-    def cancel(self, identity):
+    def cancel_target(self, p, child, *, stop_upload=True):
+        """Called under the scheduler guard and store transaction."""
+        if p["status"] in publications.INFLIGHT:
+            if not (stop_upload and child and publications.cancellable_upload(p)):
+                return False
+            publications.change(self.store, p["publication_id"], status="cancel_requested")
+        elif p["status"] not in publications.TERMINAL | {"submission_unknown", "cancelled"}:
+            publications.change(self.store, p["publication_id"], status="cancelled", error="用户取消，素材保留。")
+        else:
+            return False
+        if child:
+            child.cancel.set()
+        return True
+
+    def cancel(self, identity, *, stop_upload=True):
         task_id = self.store.require(identity).task_id
         with self.guard:
-            root = self.active.get(task_id)
-            if root and root.children and publications.dual(self.store, task_id):
-                cancelled = False
-                with self.store.transaction():
-                    for child in root.children.values():
-                        p = publications.for_platform(self.store, task_id, child.platform)
-                        if p["status"] not in publications.INFLIGHT | publications.TERMINAL | {"submission_unknown"}:
-                            child.cancel.set()
-                            publications.change(self.store, p["publication_id"], status="cancelled", error="用户取消，素材保留。")
-                            cancelled = True
-                    publications.project(self.store, task_id)
-                if not cancelled: raise AppError("所有剩余目标均已在途或待核对，请等待并核对结果。")
-                for lane in self.all_lanes(): lane.wake()
-                return
-        with self.guard:
             with self.store.transaction():
-                task = self.store.require(identity)
-                if any(p["status"] in publications.INFLIGHT for p in publications.items(self.store, task.task_id)):
+                item = self.active.get(task_id)
+                task = self.store.require(task_id)
+                pubs = publications.items(self.store, task_id)
+                inflight = any(p["status"] in publications.INFLIGHT for p in pubs)
+                if item and item.children and (len(pubs) > 1 or inflight):
+                    cancelled = task.status == "cancel_requested"
+                    by_platform = {p["platform"]: p for p in pubs}
+                    for child in item.children.values():
+                        if self.cancel_target(by_platform[child.platform], child, stop_upload=stop_upload):
+                            cancelled = True
+                    if not cancelled:
+                        raise AppError("所有剩余目标均已在途或待核对，请等待并核对结果。")
+                    publications.project(self.store, task_id)
+                    for lane in self.all_lanes(): lane.wake()
+                    return
+                if inflight:
                     raise AppError("正在投稿，请等待结果；可单独取消尚未上传的目标。")
                 if task.status == "uploading":
                     raise AppError("正在提交，请等待上传结束并核对结果。")
                 saved = self.store.get_job(task.task_id) or {}
                 if task.status in ("submitted", "submission_unknown", "downloaded"):
                     raise AppError("该任务不能取消，请先核对投稿结果。")
-                item = self.active.get(task.task_id)
                 # Dispatched downloads can wait behind another video for a long time.
                 # Settle them now; the worker will discard their stale queue entries.
                 immediate = item is None or (task.status == "queued_download" and
@@ -460,7 +472,7 @@ class Scheduler:
                     if saved.get("mode") == "retranslate":
                         record = self.store.translation(task.task_id) or {}
                         self.store.save_translation(self.store.require(task.task_id), {**record, "state": "cancelled"})
-                    for p in publications.items(self.store, task.task_id):
+                    for p in pubs:
                         if p["status"] not in publications.TERMINAL | {"submission_unknown"}:
                             publications.change(self.store, p["publication_id"], status="cancelled", error="用户取消，素材保留。")
                     publications.project(self.store, task.task_id)
@@ -726,7 +738,7 @@ class Scheduler:
                 cancellable = not inflight or bool(root and root.children)
             if cancellable:
                 try:
-                    self.cancel(task.task_id)
+                    self.cancel(task.task_id, stop_upload=False)
                 except AppError:
                     pass
         self.signal.set()

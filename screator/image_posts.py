@@ -166,7 +166,7 @@ def upload(task, info, on_started=None):
                     or type(width) is not int or width <= 0 or type(height) is not int or height <= 0):
                 raise AppError("图片上传接口未返回有效图片信息。")
             pics.append({"img_src": url, "img_width": width, "img_height": height, "img_size": image["size"] / 1024})
-            events.progress("uploading", percent=(index + 1) / (len(paths) + 1) * 100)
+            events.progress("uploading_media", force=True, percent=(index + 1) / len(paths) * 100)
         payload = {"dyn_req": {"content": {"contents": [{"raw_text": task.desc_zh, "type": 1, "biz_id": ""}]},
                                "pics": pics, "scene": 2}}
         events.check_cancelled()

@@ -13,6 +13,7 @@ import re
 import subprocess
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -24,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 _GITHUB_LATEST = "https://api.github.com/repos/biliup/biliup/releases/latest"
 _BV_RE = re.compile(r"\b(BV[0-9A-Za-z]+)\b")
+_MEDIA_FINISHED = re.compile(r"(?:^|: )(?:Upload completed: |Skipping already uploaded file: )")
+_CONFIRMED_BV = re.compile(r'(?:^|: )ResponseData \{ code: 0, [^\n]*"bvid": String\("(BV[0-9A-Za-z]+)"\)', re.M)
+_ANSI_STYLE = re.compile(r"\x1b\[[0-9;]*m")
 _CERT_FAIL = (
     "invalid peer certificate",
     "certificate: expired",
@@ -254,20 +258,39 @@ def _process_upload_bytes(pid: int) -> int | None:
     return None
 
 
-def _monitor_upload(pid: int, stop, report, state: dict) -> None:
+def _monitor_upload(pid: int, stop, report, total: int) -> None:
     previous = _process_upload_bytes(pid)
     previous_time = time.monotonic()
+    samples = deque([(previous_time, 0)])
+    uploaded = 0
+    last_sample = None
     while not stop.wait(1):
         current = _process_upload_bytes(pid)
         now = time.monotonic()
-        if current is not None and previous is not None and current >= previous and now > previous_time:
-            speed = (current - previous) / (now - previous_time)
-            state["speed"] = speed
-            report(speed=speed)
+        if stop.is_set():
+            return
+        if current is None or previous is None or current < previous:
+            samples.clear()
+        else:
+            if not samples:
+                samples.append((previous_time, uploaded))
+            uploaded += current - previous
+            samples.append((now, uploaded))
+            while len(samples) > 1 and now - samples[0][0] > 4:
+                samples.popleft()
+        start_time, start_bytes = samples[0] if samples else (now, uploaded)
+        speed = (uploaded - start_bytes) / (now - start_time) if uploaded > start_bytes and now > start_time else None
+        # Process counters can include buffered reads or protocol overhead.
+        # Leave completion to the uploader's own log or exit status.
+        sample = (min(99, uploaded * 100 / total) if uploaded else None, speed)
+        if sample != last_sample and (uploaded or last_sample is not None):
+            report(percent=sample[0], speed=sample[1], estimated=True)
+            last_sample = sample
         previous, previous_time = current, now
 
 
 def _run_logged(cmd: list[str], on_started=None, progress_total=None) -> tuple[int, str]:
+    events.check_cancelled()
     process = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -280,27 +303,40 @@ def _run_logged(cmd: list[str], on_started=None, progress_total=None) -> tuple[i
     chunks: list[str] = []
     stop = threading.Event()
     monitor = None
-    progress_state = {}
+    report = events.capture_progress("uploading_media") if progress_total else None
+    report_creating = events.capture_progress("creating") if report else None
     try:
         if on_started:
             on_started(process.pid)
-        report = events.capture_progress("uploading")
-        if report is not None and progress_total:
-            monitor = threading.Thread(target=_monitor_upload,
-                                       args=(process.pid, stop, report, progress_state),
-                                       name="upload-progress", daemon=True)
-            monitor.start()
-        assert process.stdout is not None
-        for line in process.stdout:
-            logger.info("%s", line.rstrip())
-            chunks.append(line)
-        code = process.wait()
-        stop.set()
-        if monitor:
-            monitor.join(2)
-            monitor = None
-        if report is not None and progress_total and code == 0:
-            report(speed=progress_state.get("speed"))
+        with process_manager.watch(process):
+            if report:
+                report()
+                monitor = threading.Thread(target=_monitor_upload,
+                                           args=(process.pid, stop, report, progress_total),
+                                           name="upload-progress", daemon=True)
+                monitor.start()
+            assert process.stdout is not None
+            for line in process.stdout:
+                logger.info("%s", line.rstrip())
+                chunks.append(line)
+                if monitor and _MEDIA_FINISHED.search(_ANSI_STYLE.sub("", line)):
+                    stop.set()
+                    monitor.join()
+                    monitor = None
+                    report_creating(percent=100)
+            code = process.wait()
+        if code != 0:
+            cancel = events.cancellation_event()
+            if cancel and cancel.is_set():
+                # A cancellation can kill biliup after the server reply reached stdout.
+                receipt = _CONFIRMED_BV.search(_ANSI_STYLE.sub("", "".join(chunks))) if progress_total else None
+                if receipt:
+                    return 0, receipt.group(1)
+                events.check_cancelled()
+        elif monitor:
+            stop.set()
+            monitor.join()
+            report(percent=100)
         return code, "".join(chunks)
     finally:
         stop.set()

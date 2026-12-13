@@ -4,6 +4,10 @@ import { operationId, request } from "./bridge";
 import {
   labels,
   canConfirmPublication,
+  canCancelUpload,
+  progressPercent,
+  progressSpeed,
+  publicationUploading,
   type Task,
   type Publication,
   type Progress,
@@ -272,11 +276,11 @@ function PublicationCard({
             run={run}
           />
         )}
-      {pub.status === "uploading_media" && progress?.percent != null && (
+      {publicationUploading(pub.status) && (
         <p className="help">
-          {uiNode(pub.platform === "acfun" ? "AcFun" : "平台")}
-          {uiText("上传：")}
-          {uiNode(progress.percent.toFixed(1))}%
+          {uiNode(labels[progress?.stage || pub.status])}
+          {` · ${progressPercent(progress) || uiText("进行中")}`}
+          {progressSpeed(progress) && ` · ${progressSpeed(progress)}`}
         </p>
       )}
       {pub.platform === "douyin" && (
@@ -404,7 +408,7 @@ function PublicationCard({
             {uiText("继续此目标并预览")}
           </button>
         )}
-        {["queued", "waiting", "ready"].includes(pub.status) && (
+        {(["queued", "waiting", "ready"].includes(pub.status) || canCancelUpload(pub)) && (
           <button
             disabled={busy}
             onClick={() => void call("publications.cancel")}
@@ -521,7 +525,7 @@ export function PublicationDetails({
           busy={busy}
           run={run}
           onDirtyChange={markDirty}
-          progress={progressMap[pub.publication_id]}
+          progress={progressMap[pub.publication_id]?.run_id === task.run_id ? progressMap[pub.publication_id] : undefined}
         />
       ))}
       {task.status === "partial_success" &&

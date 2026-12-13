@@ -1,4 +1,5 @@
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -50,16 +51,17 @@ class UploadArgumentTests(unittest.TestCase):
                         settings.bili_tags = tags
                         bili_upload.upload(settings, video, cover, title, description, "https://example.com")
 
-    def test_upload_monitor_reports_speed_each_second(self):
+    def test_upload_monitor_smooths_bursts_and_clears_stale_speed(self):
         report = Mock()
-        stop = Mock()
-        stop.wait.side_effect = [False, False, True]
-        state = {}
-        with patch.object(bili_upload, "_process_upload_bytes", side_effect=[100, 1100, 3100]), \
-             patch.object(bili_upload.time, "monotonic", side_effect=[0, 1, 2]):
-            bili_upload._monitor_upload(123, stop, report, state)
-        self.assertEqual([call.kwargs["speed"] for call in report.call_args_list], [1000, 2000])
-        self.assertEqual(state["speed"], 2000)
+        stop = Mock(is_set=lambda: False)
+        stop.wait.side_effect = [False] * 7 + [True]
+        with patch.object(bili_upload, "_process_upload_bytes", side_effect=[100, 1100, 1100, 3100, 3100, 3100, 3100, 3100]), \
+             patch.object(bili_upload.time, "monotonic", side_effect=range(8)):
+            bili_upload._monitor_upload(123, stop, report, 3000)
+        samples = [call.kwargs for call in report.call_args_list]
+        self.assertEqual([sample["percent"] for sample in samples], [100 / 3, 100 / 3, 99, 99, 99, 99])
+        self.assertEqual([sample["speed"] for sample in samples], [1000, 500, 1000, 750, 500, None])
+        self.assertTrue(all(sample["estimated"] for sample in samples))
 
     def test_macos_samples_only_the_upload_process_network_bytes(self):
         output = ",bytes_out,\nother.9123,999999,\nbiliup.123,1048576,\n"
@@ -94,14 +96,43 @@ class UploadArgumentTests(unittest.TestCase):
             self.assertIsNone(bili_upload._process_upload_bytes(123))
 
     def test_upload_monitor_recovers_after_missing_or_reset_counters(self):
-        report, stop = Mock(), Mock()
+        report, stop = Mock(), Mock(is_set=lambda: False)
         stop.wait.side_effect = [False] * 6 + [True]
-        state = {}
         with patch.object(bili_upload, "_process_upload_bytes", side_effect=[
             None, 100, 1100, None, 5000, 100, 2100,
         ]), patch.object(bili_upload.time, "monotonic", side_effect=range(7)):
-            bili_upload._monitor_upload(123, stop, report, state)
-        self.assertEqual([call.kwargs["speed"] for call in report.call_args_list], [1000, 2000])
+            bili_upload._monitor_upload(123, stop, report, 5000)
+        self.assertEqual([call.kwargs["speed"] for call in report.call_args_list], [1000, None, 2000])
+        self.assertEqual([call.kwargs["percent"] for call in report.call_args_list], [20, 20, 60])
+
+    def test_uploader_log_switches_to_creation_after_media_completion(self):
+        recorded = []
+        with events.task_context("video-id", None, lambda _, data: recorded.append(data)):
+            code, _ = bili_upload._run_logged(
+                [sys.executable, "-c", "print('INFO biliup_cli::uploader: Upload completed: video.mp4')"],
+                progress_total=1000,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual([sample["stage"] for sample in recorded], ["uploading_media", "creating"])
+        self.assertEqual(recorded[-1]["percent"], 100)
+
+    def test_cancelling_after_stdout_receipt_keeps_bvid(self):
+        cancel = threading.Event()
+        receipt = 'ResponseData { code: 0, message: "0", data: Some(Object {"bvid": String("BV1234567890")}) }'
+        original_info = bili_upload.logger.info
+
+        def stop_after_reply(format_string, line):
+            original_info(format_string, line)
+            cancel.set()
+
+        with events.task_context("video-id", cancel, lambda *_: None), \
+             patch.object(bili_upload.logger, "info", side_effect=stop_after_reply):
+            code, output = bili_upload._run_logged(
+                [sys.executable, "-c", f"import time; print({receipt!r}, flush=True); time.sleep(60)"],
+                progress_total=1000,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(bili_upload._parse_bv(output), "BV1234567890")
 
     def test_captured_progress_keeps_identity_in_monitor_thread(self):
         emitted = []

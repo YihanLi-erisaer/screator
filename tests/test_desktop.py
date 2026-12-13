@@ -534,14 +534,27 @@ class DesktopTests(unittest.TestCase):
         with self.assertRaises(AppError):
             self.service.translation_uninstall("uninstall-model-2")
 
-    def test_configuration_and_edit_are_blocked_for_active_task(self):
+    def test_active_task_allows_display_settings_and_blocks_task_settings_and_edits(self):
         started, release = threading.Event(), threading.Event()
         def download(*args, **kwargs):
-            started.set(); release.wait(3); return self.download(*args, **kwargs)
+            started.set(); release.wait(10); return self.download(*args, **kwargs)
         with self.mocks(), patch.object(youtube, "download_video", side_effect=download):
             try:
                 self.create(); self.assertTrue(started.wait(2))
-                with self.assertRaises(AppError): self.service.update_settings({"bili_tid": 12})
+                current = self.service.config.snapshot()
+                probe = Path(current["work_dir"]) / ".screator-write-test"
+                probe.write_bytes(b"existing probe")
+                with patch.object(self.service, "apply_environment") as apply_env:
+                    result = self.service.update_settings({**current, "theme": "dark", "ui_language": "zh-HK"})
+                    apply_env.assert_not_called()
+                self.assertEqual(probe.read_bytes(), b"existing probe")
+                self.assertEqual((result["theme"], result["ui_language"]), ("dark", "zh-HK"))
+                self.assertEqual(self.service.task("abcdefghijk").status, "downloading")
+                with self.assertRaises(AppError):
+                    self.service.update_settings({"bili_tid": 12, "theme": "light"})
+                saved = DesktopSettings(self.paths, MemoryVault()).values
+                self.assertEqual((saved["bili_tid"], saved["theme"], saved["ui_language"]),
+                                 (current["bili_tid"], "dark", "zh-HK"))
                 with self.assertRaises(AppError): self.service.update_metadata("abcdefghijk", "new", "desc")
             finally:
                 release.set()

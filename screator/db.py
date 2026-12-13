@@ -470,7 +470,7 @@ class TaskStore:
         with self._lock:
             rows = self._conn.execute(f"""SELECT t.*, j.payload AS job_payload,
                 EXISTS(SELECT 1 FROM task_publications p WHERE p.task_id=t.task_id
-                       AND p.status IN ('uploading_media','creating')) AS inflight
+                       AND p.status IN ('uploading_media','creating','cancel_requested')) AS inflight
                 FROM desktop_jobs j JOIN tasks t ON t.task_id=j.task_id
                 WHERE json_extract(j.payload, '$.owner_session_id')=?
                   AND json_extract(j.payload, '$.execution_state') IN ({placeholders})""",
