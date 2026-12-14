@@ -203,7 +203,7 @@ test("local-first translation settings and fallback can be changed", async ({
 }) => {
   await page.goto("/?preview");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await expect(page.getByText("本地大模型 · Qwen3.5 4B")).toBeVisible();
+  await expect(page.getByText("本地大模型 · Hy-MT3-1.8B Q8")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "首选翻译服务" })).toContainText("本地大模型（默认）");
   await page.getByRole("combobox", { name: "首选翻译服务" }).click();
   await page.getByRole("option", { name: "DeepL" }).click();

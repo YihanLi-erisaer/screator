@@ -246,7 +246,7 @@ export default function TranslationPanel({
           )}
         </p>
         <div className="status-heading">
-          <h3>{uiText("本地大模型 · Qwen3.5 4B")}</h3>
+          <h3>{uiText("本地大模型 · Hy-MT3-1.8B Q8")}</h3>
           <StatusBadge
             tone={
               !local ? "neutral" : local.state === "ready" ? "success" : "error"
@@ -322,7 +322,7 @@ export default function TranslationPanel({
         <p role="status">{uiNode(local?.message || "正在检测组件…")}</p>
         <p className="help">
           {uiText(
-            "首次下载约 3.6～4.9 GB；安装时需预留约 6～10 GB 空间。Windows 自动启用 Vulkan 和核显检测，支持兼容的 Intel / AMD GPU；Apple Silicon 使用 Metal。试译后显示实际 GPU / CPU 分配。安装后可断网翻译。",
+            "模型下载约 1.91 GB，已有兼容的运行时可直接复用。Windows 自动启用 Vulkan 和核显检测，支持兼容的 Intel / AMD GPU。Apple Silicon 使用 Metal。试译后显示实际 GPU / CPU 分配。安装后可断网翻译。",
           )}
         </p>
         {config.local_llm_mode === "external" && (

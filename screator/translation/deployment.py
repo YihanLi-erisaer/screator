@@ -12,8 +12,9 @@ from urllib.request import Request, urlopen
 
 from screator import events
 from screator.desktop_settings import atomic_json
-from .http import open_local
-from .runtime import manifest, runtime_spec, model_manifest_path, runtime_path, sha256, local_session, model_status
+from .http import request_json
+from .runtime import (local_session, manifest, model_manifest_path, model_status, runtime_installed,
+                      runtime_path, runtime_spec, sha256)
 from .service import execution_slot
 from .types import TranslationError
 
@@ -78,11 +79,15 @@ def safe_extract_tar(archive, destination, *, limit=12 * 1024**3):
 def download_runtime(root):
     spec = runtime_spec(manifest())
     target = root / ("downloads/runtime.zip" if spec["archive"] == "zip" else "downloads/runtime.tgz")
+    partial = target.with_suffix(".part" if spec["archive"] == "zip" else ".tgz.part")
+    return download_asset(spec, target, partial, "runtime_download")
+
+
+def download_asset(spec, target, partial, stage):
     target.parent.mkdir(parents=True, exist_ok=True)
     maximum = spec.get("size", 512 * 1024**2)
     if target.is_file() and sha256(target) == spec["sha256"]:
         return target
-    partial = target.with_suffix(".part" if spec["archive"] == "zip" else ".tgz.part")
     offset = partial.stat().st_size if partial.exists() else 0
     if offset and sha256(partial) == spec["sha256"]:
         partial.replace(target)
@@ -98,12 +103,12 @@ def download_runtime(root):
     except HTTPError as exc:
         if exc.code == 416 and offset:
             partial.unlink(missing_ok=True)
-            return download_runtime(root)
+            return download_asset(spec, target, partial, stage)
         raise
     with response:
         resume = response.status == 206 and response.headers.get("Content-Range", "").startswith(f"bytes {offset}-")
         if response.status == 206 and not resume:
-            raise TranslationError("DOWNLOAD_FAILED", "运行时下载续传范围不匹配。")
+            raise TranslationError("DOWNLOAD_FAILED", "组件下载续传范围不匹配。")
         if not resume:
             offset = 0
         with open(partial, "ab" if resume else "wb") as out:
@@ -111,13 +116,13 @@ def download_runtime(root):
                 events.check_cancelled()
                 offset += len(chunk)
                 if offset > maximum:
-                    raise TranslationError("DOWNLOAD_FAILED", "运行时下载大小不匹配。")
+                    raise TranslationError("DOWNLOAD_FAILED", "组件下载大小不匹配。")
                 out.write(chunk)
-                events.progress("runtime_download", bytes=offset, total=spec.get("size"),
+                events.progress(stage, bytes=offset, total=spec.get("size"),
                                 percent=offset / spec["size"] * 100 if spec.get("size") else None)
     if (spec.get("size") and partial.stat().st_size != spec["size"]) or sha256(partial) != spec["sha256"]:
         partial.unlink(missing_ok=True)
-        raise TranslationError("CHECKSUM_FAILED", "运行时校验失败，请重新下载。")
+        raise TranslationError("CHECKSUM_FAILED", "组件文件校验失败，请重新下载。")
     partial.replace(target)
     return target
 
@@ -175,12 +180,17 @@ def install(config, root, *, offline_path=None):
     root = Path(root)
     if config["local_llm_mode"] != "managed":
         raise TranslationError("INPUT_INVALID", "外部模式不修改用户已有模型；请切回应用管理模式安装。")
-    if config["local_llm_model"] != manifest()["model"]["name"]:
-        raise TranslationError("INPUT_INVALID", "应用管理模式只能安装当前固定的 Qwen3.5 4B 模型。")
-    spec = runtime_spec(manifest())
+    components = manifest()
+    model = components["model"]
+    if config["local_llm_model"] != model["name"]:
+        raise TranslationError("INPUT_INVALID", "应用管理模式只能安装当前固定的 Hy-MT3-1.8B Q8 模型。")
+    spec = runtime_spec(components)
     root.mkdir(parents=True, exist_ok=True)
     with execution_slot(root):
-        required = spec.get("size", 200 * 1024**2) * 4 + manifest()["model"]["size"] + 1024**3
+        reuse_runtime = not offline_path and runtime_installed(root)
+        required = model["size"] + 1024**3
+        if not reuse_runtime:
+            required += spec.get("size", 200 * 1024**2) * 4
         if shutil.disk_usage(root).free < required:
             raise TranslationError("DISK_FULL", f"翻译组件需要预留约 {required / 1024**3:.1f} GiB 可用空间。")
         if offline_path:
@@ -196,31 +206,23 @@ def install(config, root, *, offline_path=None):
                 if staging.exists():
                     shutil.rmtree(staging)
         else:
-            install_runtime(root, download_runtime(root))
+            if not reuse_runtime:
+                install_runtime(root, download_runtime(root))
+            blob = root / "models/blobs" / ("sha256-" + model["sha256"])
+            download_asset(model, blob, blob.with_suffix(".part"), "model_download")
             with local_session(config, root, installing=True) as address:
-                with open_local(address, "/api/pull", {"model": config["local_llm_model"], "stream": True}, timeout=30) as response:
-                    complete = False
-                    while True:
-                        events.check_cancelled()
-                        raw = response.readline(65537)
-                        if not raw:
-                            break
-                        if len(raw) > 65536:
-                            raise TranslationError("DOWNLOAD_FAILED", "模型下载响应过大。")
-                        value = json.loads(raw)
-                        if value.get("error"):
-                            raise TranslationError("DOWNLOAD_FAILED", "模型下载失败，可重试以复用已有文件。")
-                        complete |= value.get("status") == "success"
-                        done, total = value.get("completed", 0), value.get("total", 0)
-                        events.progress("model_download", bytes=done, total=total,
-                                        percent=min(100, done / total * 100) if total else None)
-                    if not complete:
-                        raise TranslationError("DOWNLOAD_FAILED", "模型下载中断，可重试继续。")
-                state = model_status(address, config["local_llm_model"])
+                events.progress("model_verify", force=True)
+                created = request_json(address, "/api/create", {
+                    "model": model["name"], "files": {model["filename"]: "sha256:" + model["sha256"]},
+                    "stream": False,
+                }, timeout=60)
+                if created.get("status") != "success":
+                    raise TranslationError("DOWNLOAD_FAILED", "模型导入失败，请重试安装。")
+                state = model_status(address, model["name"])
                 if state["state"] != "ready":
                     raise TranslationError(state["code"], state["message"])
             verify_models(root)
-        installed = {"model_digest": manifest()["model"]["digest"], "runtime_version": spec["version"]}
+        installed = {"model_digest": model["digest"], "runtime_version": spec["version"]}
         atomic_json(root / "deployment.json", installed)
         return {"installed": True, **installed, "message": "组件安装完成，请试译验证本机推理。"}
 

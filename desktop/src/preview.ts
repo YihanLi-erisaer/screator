@@ -21,7 +21,7 @@ const config = {
   translation_ready: false,
   local_llm_mode: "managed",
   local_llm_base_url: "http://127.0.0.1:11435",
-  local_llm_model: "qwen3.5:4b",
+  local_llm_model: "hy-mt3:1.8b-q8_0",
   local_llm_backend: "auto",
   local_llm_backends: ["auto", "vulkan", "cpu"],
   local_llm_timeout_seconds: 300,

@@ -399,14 +399,16 @@ class DesktopTests(unittest.TestCase):
                 "translation_total_timeout_seconds": 300,
             })
 
-    def test_saved_qwen3_settings_upgrade_to_qwen35_without_changing_task_snapshots(self):
+    def test_saved_qwen_settings_upgrade_to_hy_mt3_without_changing_task_snapshots(self):
         saved = self.service.config.snapshot()
-        saved["local_llm_model"] = "qwen3:8b"
-        (self.paths.root / "settings.json").write_text(json.dumps(saved), encoding="utf-8")
-        reloaded = DesktopSettings(self.paths, MemoryVault())
-        self.assertEqual(reloaded.values["local_llm_model"], "qwen3.5:4b")
-        from screator.translation.config import legacy_snapshot
-        self.assertEqual(legacy_snapshot(saved)["local_llm_model"], "qwen3:8b")
+        from screator.translation.config import DEFAULT_MODEL, LEGACY_MODELS, legacy_snapshot
+        for model in LEGACY_MODELS:
+            with self.subTest(model=model):
+                saved["local_llm_model"] = model
+                (self.paths.root / "settings.json").write_text(json.dumps(saved), encoding="utf-8")
+                reloaded = DesktopSettings(self.paths, MemoryVault())
+                self.assertEqual(reloaded.values["local_llm_model"], DEFAULT_MODEL)
+                self.assertEqual(legacy_snapshot(saved)["local_llm_model"], model)
 
     def test_local_task_creation_does_not_require_deepl_vault(self):
         self.service.config.set_key("")

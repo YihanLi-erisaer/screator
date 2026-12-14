@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "verified_metadata_date": "2026-09-27",
+  "verified_metadata_date": "2026-12-14",
   "runtime": {
     "version": "0.34.3",
     "platform": "win32",
@@ -21,13 +21,17 @@
     "license_url": "https://github.com/ollama/ollama/blob/v0.34.3/LICENSE"
   },
   "model": {
-    "name": "qwen3.5:4b",
-    "digest": "2a654d98e6fba55d452b7043684e9b57a947e393bbffa62485a7aac05ee4eefd",
-    "size": 3389983735,
+    "name": "hy-mt3:1.8b-q8_0",
+    "digest": "01e5b6a5f0048bddf7fceed3df3aa29bdb6381133a8d64a9f7e81c5300ce5d39",
+    "filename": "Hy-MT3-1.8B-Q8_0.gguf",
+    "sha256": "03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8",
+    "size": 1908528448,
     "license": "Apache-2.0",
-    "source": "https://ollama.com/library/qwen3.5:4b"
+    "source": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF",
+    "url": "https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF/resolve/master/Hy-MT3-1.8B-Q8_0.gguf"
   },
   "compatible_models": {
+    "qwen3.5:4b": "2a654d98e6fba55d452b7043684e9b57a947e393bbffa62485a7aac05ee4eefd",
     "qwen3:8b": "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"
   }
 }

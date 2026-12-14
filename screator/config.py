@@ -6,6 +6,7 @@ from typing import Callable
 from pathlib import Path
 
 from dotenv import load_dotenv
+from screator.translation.config import DEFAULT_MODEL
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -38,7 +39,7 @@ class Settings:
     translation_fallback_enabled: bool = True
     local_llm_mode: str = "managed"
     local_llm_base_url: str = "http://127.0.0.1:11435"
-    local_llm_model: str = "qwen3.5:4b"
+    local_llm_model: str = DEFAULT_MODEL
     local_llm_backend: str = "auto"
     local_llm_num_ctx: int = 8192
     local_llm_timeout_seconds: int = 300

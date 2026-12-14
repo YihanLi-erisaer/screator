@@ -31,6 +31,7 @@ from screator.identity import VIDEO_ID, parse_single_video_url
 from screator.locking import FileLock, account_guard, coordination_dir, work_lock
 from dataclasses import replace
 from screator.tools import find_tool
+from screator.translation.config import DEFAULT_MODEL
 
 
 def parse_urls(text):
@@ -271,8 +272,8 @@ class DesktopService:
                 "fallback_enabled": self.config.values["translation_fallback_enabled"],
                 "model": manifest()["model"], "runtime": selected_runtime}
 
-    def translation_install(self, operation_id, model_id="qwen3.5:4b", offline_path=None):
-        if model_id != "qwen3.5:4b":
+    def translation_install(self, operation_id, model_id=DEFAULT_MODEL, offline_path=None):
+        if model_id != DEFAULT_MODEL:
             raise AppError("不支持的模型。")
         from screator.translation.deployment import install
         with self.mutation:

@@ -100,7 +100,7 @@ pip install -r requirements.txt
 copy .env.example .env
 ```
 
-默认本地优先，执行 `python -m screator translation setup` 安装固定版本的 Ollama 和 Qwen3.5 4B，再用 `python -m screator translation test` 试译。首次下载约 4.9 GB；安装会检查空间。
+默认本地优先，执行 `python -m screator translation setup` 安装固定版本的 Hy-MT3-1.8B Q8，再用 `python -m screator translation test` 试译。模型约 1.91 GB，安装时会复用已校验的 Ollama 运行时，首次安装另需下载运行时。
 
 本地推理支持兼容的 Intel 和 AMD GPU。Windows 应用管理模式默认启用 Ollama Vulkan 和核显检测，同时保留 NVIDIA CUDA / AMD ROCm 自动选择；Apple Silicon 继续使用 Metal。桌面“本地推理设备”或 `.env` 中的 `LOCAL_LLM_BACKEND=auto|vulkan|cpu` 可选择自动、Vulkan 或仅 CPU。Vulkan 选项用于 Windows 托管运行时；macOS 请选择自动或 CPU。没有可用 GPU 时，Ollama 可使用 CPU；试译结果根据 `/api/ps` 的显存分配显示 GPU、CPU 或 GPU + CPU，不根据配置猜测显卡厂商。
 

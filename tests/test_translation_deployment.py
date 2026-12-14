@@ -46,7 +46,7 @@ class DeploymentTests(unittest.TestCase):
 
     def test_managed_install_only_uses_the_current_pinned_model(self):
         self.assertEqual(model_manifest_path(self.root).relative_to(self.root).as_posix(),
-                         "models/manifests/registry.ollama.ai/library/qwen3.5/4b")
+                         "models/manifests/registry.ollama.ai/library/hy-mt3/1.8b-q8_0")
         with self.assertRaises(TranslationError) as raised:
             install({**DEFAULTS, "local_llm_model": "qwen3:8b"}, self.root)
         self.assertEqual(raised.exception.code, "INPUT_INVALID")

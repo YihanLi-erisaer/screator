@@ -8,7 +8,7 @@ from pathlib import Path
 
 from screator.config import Settings
 from screator.exceptions import AppError
-from screator.translation.config import DEFAULTS, validate as validate_translation, legacy_snapshot
+from screator.translation.config import DEFAULTS, LEGACY_MODELS, validate as validate_translation, legacy_snapshot
 from screator.media import VALIDATION_HWACCELS
 
 DISPLAY_SETTINGS = {"theme", "ui_language"}
@@ -48,7 +48,7 @@ class DesktopSettings:
                 self.translation_upgrade_notice = "translation_primary" not in saved
                 if isinstance(saved, dict):
                     saved.pop("acfun_experimental_enabled", None)
-                if isinstance(saved, dict) and saved.get("local_llm_model") == "qwen3:8b":
+                if isinstance(saved, dict) and saved.get("local_llm_model") in LEGACY_MODELS:
                     saved["local_llm_model"] = DEFAULTS["local_llm_model"]
                 self.values.update(self.validate(saved))
             except (ValueError, TypeError, AppError) as exc:

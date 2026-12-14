@@ -31,8 +31,9 @@ def runtime_spec(data=None):
     raise TranslationError("UNSUPPORTED_PLATFORM", "应用管理模式支持 Windows x64 和 macOS Apple Silicon；其他平台请使用外部 Ollama。")
 
 
-def model_manifest_path(root):
-    return Path(root) / "models/manifests/registry.ollama.ai/library" / manifest()["model"]["name"].replace(":", "/")
+def model_manifest_path(root, model=None):
+    name = model or manifest()["model"]["name"]
+    return Path(root) / "models/manifests/registry.ollama.ai/library" / name.replace(":", "/")
 
 
 def sha256(path):
@@ -47,6 +48,15 @@ def sha256(path):
 def runtime_path(root):
     spec = runtime_spec()
     return Path(root) / "runtime" / spec["version"] / ("ollama.exe" if sys.platform == "win32" else "ollama")
+
+
+def runtime_installed(root):
+    binary = runtime_path(root)
+    try:
+        marker = json.loads((binary.parent / "installed.json").read_text(encoding="utf-8"))
+        return sha256(binary) == marker["binary_sha256"]
+    except (OSError, KeyError, ValueError):
+        return False
 
 
 def model_status(address, model):
@@ -79,13 +89,17 @@ def status(config, root):
     try:
         installed = json.loads(marker.read_text(encoding="utf-8"))
         spec = runtime_spec()
-        if (not runtime_path(root).is_file() or installed["model_digest"] != manifest()["model"]["digest"]
-                or installed["runtime_version"] != spec["version"]):
+        models = manifest()
+        current = models["model"]
+        name = config["local_llm_model"]
+        expected = current["digest"] if name == current["name"] else models["compatible_models"][name]
+        if (not runtime_path(root).is_file() or installed["runtime_version"] != spec["version"]
+                or (name == current["name"] and installed["model_digest"] != expected)):
             raise ValueError()
-        model_file = model_manifest_path(root)
-        if sha256(model_file) != installed["model_digest"]:
+        if sha256(model_manifest_path(root, name)) != expected:
             raise ValueError()
-        return {"state": "ready", "message": "本地组件已安装，将按需启动；可试译检测。", **installed}
+        return {"state": "ready", "message": "本地组件已安装，将按需启动；可试译检测。",
+                **installed, "model_digest": expected}
     except (OSError, KeyError, ValueError, TranslationError):
         return {"state": "missing", "message": "尚未安装本地翻译组件。", "code": "MODEL_MISSING"}
 
@@ -127,12 +141,8 @@ def local_session(config, root, *, installing=False):
     binary = runtime_path(root)
     if not binary.is_file():
         raise TranslationError("LOCAL_UNAVAILABLE", "本地运行时未安装。")
-    try:
-        marker = json.loads((binary.parent / "installed.json").read_text(encoding="utf-8"))
-        if sha256(binary) != marker["binary_sha256"]:
-            raise ValueError()
-    except (OSError, KeyError, ValueError):
-        raise TranslationError("LOCAL_UNAVAILABLE", "本地运行时校验失败，请重新安装。") from None
+    if not runtime_installed(root):
+        raise TranslationError("LOCAL_UNAVAILABLE", "本地运行时校验失败，请重新安装。")
     try:
         request_json(address, "/api/version", timeout=.3)
     except TranslationError:
@@ -140,6 +150,8 @@ def local_session(config, root, *, installing=False):
     else:
         raise TranslationError("PORT_IN_USE", "11435 端口已被占用；请关闭占用服务或使用外部模式。")
     env = runtime_environment(config, root)
+    if installing:
+        env["OLLAMA_NOPRUNE"] = "1"  # Preserve the verified GGUF before its manifest exists.
     process = subprocess.Popen([str(binary), "serve"], env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **creation_options())
     tree = ProcessTree(process)

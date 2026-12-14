@@ -277,11 +277,12 @@ class LocalHttpTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.delay = 0
         self.ready_delay = 0
-        self.content = json.dumps({"title": "译文", "description": "正文"})
+        self.content = None
         self.done_reason = "stop"
         self.gpu_size = None
         self.model_size = None
         self.last_body = None
+        self.bodies = []
         self.model_name = manifest()["model"]["name"]
         self.model_digest = manifest()["model"]["digest"]
         owner = self
@@ -301,8 +302,16 @@ class LocalHttpTests(unittest.TestCase):
                                           **({"size": owner.model_size} if self.path == "/api/ps" and owner.model_size is not None else {})}]})
             def do_POST(self):
                 owner.last_body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                owner.bodies.append(owner.last_body)
+                if owner.content is not None:
+                    content = owner.content
+                elif owner.last_body["format"]["required"] == ["translation"]:
+                    source = json.loads(owner.last_body["messages"][1]["content"])
+                    content = json.dumps({"translation": "译文" if source["text"] == "Title" else "正文"})
+                else:
+                    content = json.dumps({"title": "译文", "description": "正文"})
                 time.sleep(owner.delay)
-                self.respond({"done": True, "done_reason": owner.done_reason, "message": {"content": owner.content}})
+                self.respond({"done": True, "done_reason": owner.done_reason, "message": {"content": content}})
         self.server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
         self.addCleanup(self.server.server_close);self.addCleanup(self.server.shutdown)
@@ -312,25 +321,42 @@ class LocalHttpTests(unittest.TestCase):
     def test_real_request_subprocess_uses_structured_no_thinking_request(self):
         result=isolated_request(self.payload,time.monotonic()+10)
         self.assertEqual(result["title"],"译文")
+        self.assertEqual(result["description"], "正文")
         self.assertFalse(self.last_body["think"])
         self.assertFalse(self.last_body["stream"])
-        self.assertEqual(self.last_body["format"]["required"],["title","description"])
+        self.assertEqual(self.last_body["format"]["required"], ["translation"])
+        self.assertEqual([json.loads(body["messages"][1]["content"]) for body in self.bodies],
+                         [{"text": "Title"}, {"text": "Body"}])
+
+    def test_hy_mt3_skips_empty_description_without_requesting_translation(self):
+        self.payload["source"]["description"] = ""
+        result = isolated_request(self.payload, time.monotonic() + 10)
+        self.assertEqual(result["description"], "")
+        self.assertEqual(len(self.bodies), 1)
+
+    def test_hy_mt3_rejects_omitted_timestamp_even_if_json_is_valid(self):
+        self.payload["source"]["description"] = "At 00:42 we turn it off."
+        with self.assertRaises(TranslationError) as raised:
+            isolated_request(self.payload, time.monotonic() + 10)
+        self.assertEqual(raised.exception.code, "OUTPUT_INVALID")
+        self.assertTrue(raised.exception.retryable)
 
     def test_description_with_links_reaches_model_without_link_sentences(self):
         settings = SimpleNamespace(**DEFAULTS, translation_root=Path(self.temp.name), deepl_auth_key="")
         result = translate(settings, "Title", "Body. Follow https://example.com for more.",
                            "en", 80, 1000, config=self.config)
         source = json.loads(self.last_body["messages"][1]["content"])
-        self.assertEqual(source["description"], "Body.")
+        self.assertEqual(source, {"text": "Body."})
         self.assertEqual(result.description, "正文")
         self.assertFalse(result.fallback_used)
 
     def test_legacy_model_snapshot_keeps_its_original_digest(self):
-        self.model_name = "qwen3:8b"
-        self.model_digest = manifest()["compatible_models"][self.model_name]
-        self.config["local_llm_model"] = self.model_name
-        self.payload["expected_digest"] = self.model_digest
-        self.assertEqual(isolated_request(self.payload, time.monotonic() + 10)["model_digest"], self.model_digest)
+        for model_name, digest in manifest()["compatible_models"].items():
+            with self.subTest(model=model_name):
+                self.model_name = self.config["local_llm_model"] = model_name
+                self.model_digest = self.payload["expected_digest"] = digest
+                self.assertEqual(isolated_request(self.payload, time.monotonic() + 10)["model_digest"], digest)
+                self.assertEqual(self.last_body["format"]["required"], ["title", "description"])
 
     def test_reports_actual_inference_device_from_ollama(self):
         self.gpu_size = 1024
@@ -354,7 +380,7 @@ class LocalHttpTests(unittest.TestCase):
 
     def test_local_timeout_starts_after_service_is_ready(self):
         self.ready_delay = 1.4
-        self.delay = .6
+        self.delay = .3
         settings = SimpleNamespace(**DEFAULTS, translation_root=Path(self.temp.name), deepl_auth_key="")
         config = {**self.config, "local_llm_timeout_seconds": 1,
                   "translation_total_timeout_seconds": 6,
@@ -364,12 +390,12 @@ class LocalHttpTests(unittest.TestCase):
         self.assertEqual(result.attempts[0]["code"], "OK")
 
     def test_invalid_json_extra_fields_and_truncation_rejected(self):
-        for content in ("```json\n{}\n```", '{}', '{"title":"","description":"a"}', '{"title":"a","description":"b","extra":"c"}'):
+        for content in ("```json\n{}\n```", '{}', '{"translation":""}', '{"translation":"a","extra":"c"}'):
             self.content=content
             with self.subTest(content=content), self.assertRaises(TranslationError) as raised:
                 isolated_request(self.payload,time.monotonic()+10)
             self.assertEqual(raised.exception.code,"OUTPUT_INVALID")
-        self.content='{"title":"a","description":"b"}'
+        self.content='{"translation":"a"}'
         self.done_reason="length"
         with self.assertRaises(TranslationError): isolated_request(self.payload,time.monotonic()+10)
 
