@@ -449,6 +449,43 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(publications.for_platform(self.service.store, queued["task_id"], "bilibili")["text"], "新翻译")
         self.assertFalse(self.uploads)
 
+    def test_translation_status_follows_execution_slot(self):
+        first, second = "abcdefghijk", "12345678901"
+        with self.mocks():
+            self.create(first)
+            self.create(second)
+            self.wait_idle()
+
+        started = {video_id: threading.Event() for video_id in (first, second)}
+        release = {video_id: threading.Event() for video_id in (first, second)}
+
+        def request(payload, deadline):
+            video_id = events.current_video_id()
+            started[video_id].set()
+            if not release[video_id].wait(ASYNC_TIMEOUT):
+                raise AssertionError("test did not release the translation request")
+            return {"title": "新译文", "description": "新简介", "provider": payload["provider"]}
+
+        with patch("screator.translation.service.isolated_request", side_effect=request):
+            try:
+                self.service.retranslate(first, "translate-first")
+                self.assertTrue(started[first].wait(ASYNC_TIMEOUT))
+                self.service.retranslate(second, "translate-second")
+                self.wait_until(lambda: self.service.get_task(second)["status"] == "translation_wait",
+                                "second task waiting for translation")
+                self.assertEqual(self.service.get_task(first)["status"], "translating")
+                self.assertFalse(started[second].is_set())
+
+                release[first].set()
+                self.assertTrue(started[second].wait(ASYNC_TIMEOUT))
+                self.assertEqual(self.service.get_task(second)["status"], "translating")
+            finally:
+                for event in release.values():
+                    event.set()
+                self.wait_idle()
+        self.assertEqual([self.service.get_task(video_id)["status"] for video_id in (first, second)],
+                         ["ready", "ready"])
+
     def test_cancel_waiting_download_finishes_immediately_and_keeps_record(self):
         started, release = threading.Event(), threading.Event()
         calls = []

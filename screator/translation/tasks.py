@@ -33,10 +33,17 @@ def prepare(settings, store, task, meta, folder, *, force=False):
     has_xiaohongshu = publications.for_platform(store, task.task_id, "xiaohongshu") is not None
     description_limit = min(settings.desc_limit, 1000) if has_acfun or has_xiaohongshu else settings.desc_limit
     reserve = 32 + len(meta.uploader)
+
+    def update_status(status):
+        if task.status != status:
+            task.status = store.update(task.task_id, status=status).status
+
     try:
         result = translate_group(settings, meta.title, meta.description, meta.language,
-                                 settings.title_limit, max(200, description_limit-reserve), config=config)
-        acfun_result = (translate_group(settings, meta.title, "", meta.language, 50, 200, config=config)
+                                 settings.title_limit, max(200, description_limit-reserve),
+                                 config=config, on_status=update_status)
+        acfun_result = (translate_group(settings, meta.title, "", meta.language, 50, 200,
+                                       config=config, on_status=update_status)
                         if has_acfun else None)
     except TranslationError as exc:
         store.translation_attempt(task.task_id, getattr(exc, "attempts", [{"code": exc.code}]))

@@ -562,8 +562,6 @@ class Scheduler:
                                 prepared_paths(task)
                             elif item.mode == "retranslate":
                                 from screator.translation.tasks import prepare
-                                task.status = "translating"
-                                self.store.upsert(task)
                                 prepare(item.settings, self.store, task, item.job.meta, item.job.work_dir, force=True)
                             else:
                                 pipeline._prepare_assets(item.settings, self.store, task, item.job.meta, item.job.work_dir, Path(task.video_path))

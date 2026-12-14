@@ -26,10 +26,22 @@ _lock = threading.Lock()
 
 
 @contextmanager
-def execution_slot(root):
-    while not _lock.acquire(timeout=.1):
-        events.progress("translation_wait")
-        events.check_cancelled()
+def execution_slot(root, *, on_wait=None):
+    waiting = False
+
+    def report_wait():
+        nonlocal waiting
+        if not waiting:
+            events.check_cancelled()
+            if on_wait is not None:
+                on_wait()
+            events.progress("translation_wait", force=True)
+            waiting = True
+
+    if not _lock.acquire(blocking=False):
+        report_wait()
+        while not _lock.acquire(timeout=.1):
+            events.check_cancelled()
     acquired = None
     try:
         lock = FileLock(root / "translation.lock")
@@ -39,8 +51,8 @@ def execution_slot(root):
                 acquired = lock.__enter__()
                 break
             except AppError:
-                events.progress("translation_wait")
-                time.sleep(.1)
+                report_wait()
+                events.wait(.1)
         yield
     finally:
         if acquired:
@@ -101,7 +113,8 @@ def isolated_request(payload, deadline):
                 stream.close()
 
 
-def translate(settings, title, description, source_lang, title_limit, desc_body_limit, *, config=None, request_fn=None):
+def translate(settings, title, description, source_lang, title_limit, desc_body_limit, *,
+              config=None, request_fn=None, on_status=None):
     config = snapshot(settings) if config is None else config
     events.check_cancelled()
     title, description = title.strip(), remove_link_sentences(description)
@@ -117,7 +130,11 @@ def translate(settings, title, description, source_lang, title_limit, desc_body_
     if config["translation_fallback_enabled"]:
         providers.append("deepl" if primary == "local_llm" else "local_llm")
     attempts, errors = [], []
-    with execution_slot(root):
+    on_wait = None if on_status is None else lambda: on_status("translation_wait")
+    with execution_slot(root, on_wait=on_wait):
+        events.check_cancelled()
+        if on_status is not None:
+            on_status("translating")
         started = time.monotonic()
         total_deadline = started + config["translation_total_timeout_seconds"]
         for index, provider in enumerate(providers):

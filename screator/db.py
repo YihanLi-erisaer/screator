@@ -12,7 +12,7 @@ from screator.exceptions import AppError
 
 SCHEMA_VERSION = 11
 STATUSES = ("pending", "fetching_meta", "downloading", "queued_download", "queued_validation",
-            "validating", "queued_upload", "processing_cover", "translating", "ready", "uploading",
+            "validating", "queued_upload", "processing_cover", "translation_wait", "translating", "ready", "uploading",
             "submitted", "failed", "cancel_requested", "cancelled", "interrupted", "submission_unknown",
             "partial_success", "completed_with_abandon", "downloaded")
 

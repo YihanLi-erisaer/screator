@@ -150,6 +150,7 @@ function TaskRowProgress({ task, progressMap, platform }: {
   progressMap: Record<string, Progress>;
   platform: string;
 }) {
+  if (task.status === "translation_wait") return null;
   const progress = taskProgress(task, progressMap, platform);
   const uploading = task.publications?.length
     ? task.publications.some((pub) => publicationUploading(pub.status) && (!platform || pub.platform === platform))
@@ -2756,7 +2757,7 @@ function TaskDetail({
           progressMap={progressMap}
         />
       )}
-      {task.status !== "cancel_requested" && (active(task) || progress) && (
+      {task.status !== "cancel_requested" && task.status !== "translation_wait" && (active(task) || progress) && (
         <div className="detail-progress">
           <span>
             {uiNode(labels[progress?.stage || task.status])}

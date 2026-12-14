@@ -536,8 +536,6 @@ def _prepare_assets(settings, store, task, meta, work_dir: Path, video_path: Pat
         (work_dir / "title.txt").write_text(task.title_zh, encoding="utf-8")
         (work_dir / "desc.txt").write_text(task.desc_zh, encoding="utf-8")
         return
-    task.status = "translating"
-    store.upsert(task)
     from screator.translation.tasks import prepare
     prepare(settings, store, task, meta, work_dir)
     log.info("翻译素材已就绪：标题 %s 字，简介 %s 字。", len(task.title_zh), len(task.desc_zh))
