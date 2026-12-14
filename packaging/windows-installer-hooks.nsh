@@ -7,33 +7,37 @@
   !insertmacro CheckIfAppIsRunning "screator-desktop.exe" "screator"
 !macroend
 
-; Tauri's existing, unchecked "Delete application data" checkbox normally
-; removes only ${BUNDLEID}. Our Python worker owns separate StarDazz profiles.
-; Keep silent/passive/update uninstalls non-destructive.
+; The worker removes managed translation models on every uninstall.
+; Keep the checkbox for removing the rest of the StarDazz profile and Tauri data.
 !macro NSIS_HOOK_PREUNINSTALL
-  ${If} $UpdateMode <> 1
-  ${AndIf} $PassiveMode <> 1
-  ${AndIfNot} ${Silent}
-  ${AndIf} $DeleteAppDataCheckboxState = 1
-    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(screatorDeleteDataConfirm)" IDYES screator_delete_data
-    ; Cancelling this confirmation cancels the whole uninstall.
-    SetErrorLevel 1
-    Quit
-    screator_delete_data:
+  ${If} $UpdateMode = 1
+    StrCpy $DeleteAppDataCheckboxState 0
+  ${Else}
+    StrCpy $R9 "--uninstall-model-data"
+    ${If} $PassiveMode <> 1
+    ${AndIfNot} ${Silent}
+    ${AndIf} $DeleteAppDataCheckboxState = 1
+      MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(screatorDeleteDataConfirm)" IDYES screator_delete_data
+      SetErrorLevel 1
+      Quit
+      screator_delete_data:
+      StrCpy $R9 "--uninstall-data"
+    ${Else}
+      StrCpy $DeleteAppDataCheckboxState 0
+    ${EndIf}
+
     !insertmacro CheckIfAppIsRunning "screator.exe" "screator"
     !insertmacro CheckIfAppIsRunning "screator-desktop.exe" "screator"
-    nsExec::ExecToStack '"$INSTDIR\worker\screator-worker.exe" --uninstall-data --confirm'
+    nsExec::ExecToStack '"$INSTDIR\worker\screator-worker.exe" $R9 --confirm'
     Pop $0
     Pop $1
     ${If} $0 != 0
-      MessageBox MB_OK|MB_ICONSTOP "$(screatorDeleteDataFailed)"
+      DetailPrint "$(screatorDeleteDataFailed)"
+      MessageBox MB_OK|MB_ICONSTOP "$(screatorDeleteDataFailed)" /SD IDOK
       ; Leave the application and uninstaller available for a retry.
       SetErrorLevel 2
       Quit
     ${EndIf}
-  ${Else}
-    ; The stock Tauri cleanup must also preserve WebView data in these modes.
-    StrCpy $DeleteAppDataCheckboxState 0
   ${EndIf}
 !macroend
 

@@ -1,4 +1,4 @@
-"""Explicit uninstall cleanup for the two standard desktop profiles only."""
+"""Uninstall cleanup for the two standard desktop profiles."""
 from __future__ import annotations
 
 import argparse
@@ -39,7 +39,27 @@ def validate_root(root):
     return True
 
 
-def remove_user_data():
+def remove_entry(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        path.unlink()
+    elif getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        # Remove a Windows junction itself, never its target.
+        if path.is_dir():
+            path.rmdir()
+        else:
+            path.unlink()
+    elif stat.S_ISDIR(info.st_mode):
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+    return True
+
+
+def remove_user_data(*, models_only=False):
     roots = [root for root in profile_roots() if validate_root(root)]
     # Check BOTH profiles before removing either. CLI and desktop workers use
     # these same OS locks; a running upload must never lose its database.
@@ -50,6 +70,20 @@ def remove_user_data():
                 if lock_path.is_symlink():
                     raise AppError("应用锁文件包含符号链接，已停止清理。")
                 locks.enter_context(FileLock(lock_path))
+        if models_only:
+            translation_roots = [root / "translation" for root in roots if validate_root(root / "translation")]
+            for translation_root in translation_roots:
+                lock_path = translation_root / "translation.lock"
+                if lock_path.is_symlink():
+                    raise AppError("应用锁文件包含符号链接，已停止清理。")
+                locks.enter_context(FileLock(lock_path))
+            removed = []
+            for translation_root in translation_roots:
+                for name in ("models", "deployment.json", "deployment.json.tmp", "offline-import"):
+                    path = translation_root / name
+                    if remove_entry(path):
+                        removed.append(str(path))
+            return {"removed": removed}
         for root in roots:
             validate_root(root)
             for child in root.iterdir():
@@ -57,19 +91,7 @@ def remove_user_data():
                 # unlink the lock files until their handles have been closed.
                 if child.name in ("desktop.lock", "execution.lock"):
                     continue
-                info = child.lstat()
-                if stat.S_ISLNK(info.st_mode):
-                    child.unlink()
-                elif getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                    # Remove a Windows junction itself, never its target.
-                    if child.is_dir():
-                        child.rmdir()
-                    else:
-                        child.unlink()
-                elif child.is_dir():
-                    shutil.rmtree(child)
-                else:
-                    child.unlink()
+                remove_entry(child)
     for root in roots:
         validate_root(root)
         for name in ("desktop.lock", "execution.lock"):
@@ -81,15 +103,17 @@ def remove_user_data():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="删除 screator 标准用户数据目录")
-    parser.add_argument("--uninstall-data", action="store_true", required=True)
+    parser = argparse.ArgumentParser(description="清理 screator 标准用户数据目录")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--uninstall-data", action="store_true")
+    mode.add_argument("--uninstall-model-data", action="store_true")
     parser.add_argument("--confirm", action="store_true", required=True)
-    parser.parse_args()
+    args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     try:
-        print(json.dumps(remove_user_data(), ensure_ascii=False))
+        print(json.dumps(remove_user_data(models_only=args.uninstall_model_data), ensure_ascii=False))
         return 0
     except (AppError, OSError) as error:
         print(f"数据清理未完成：{error}。请退出应用及命令行任务后重试。", file=sys.stderr)
