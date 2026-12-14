@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from sysconfig import get_path
 
 root = Path(__file__).resolve().parent.parent
 
@@ -44,6 +45,10 @@ command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--one
            "--collect-all", "keyring", "--collect-all", "qrcode", "--collect-all", "playwright", "--collect-all", "screator.translation"]
 if sys.platform == "win32":
     command.extend(windows_branding_options())
+# The Codex Python runtime loads this PEM beside ssl.py when creating a TLS context.
+rejected_cas = Path(get_path("stdlib")) / "codex-rejected-cas.pem"
+if rejected_cas.is_file():
+    command.extend(["--add-data", f"{rejected_cas}:."])
 command.append(str(root / "packaging/worker_entry.py"))
 subprocess.run(command, cwd=root, check=True)
 print("Worker built at", root / "packaging/staging/screator-worker")

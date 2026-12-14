@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import ssl
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,6 +15,8 @@ from screator.youtube import YoutubeMeta
 
 
 def run(paths):
+    # Exercise the TLS initialization used by yt-dlp without making a request.
+    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     os.environ["SCREATOR_BIN_DIR"] = str(paths.resources / "bin")
     os.environ["SCREATOR_HWACCEL"] = "cpu"
     media.require_ffmpeg()
