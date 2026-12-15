@@ -5,7 +5,7 @@
   "激活软件": "Activate software",
   "重新检查授权": "Check license again",
   "请输入 screator 激活码。": "Enter your screator activation code.",
-  "输入激活码后即可下载素材和创建投稿任务。": "Enter your activation code to download materials and create submission tasks.",
+  "输入激活码后即可管理和下载素材，以及创建投稿任务。": "Enter your activation code to manage and download materials and create submission tasks.",
   "授权有效期至 {p0}": "License expires on {p0}",
   "离线可用至 {p0}": "Available offline until {p0}",
   "授权有效期已结束，请输入新的激活码。": "Your license has expired. Enter a new activation code.",

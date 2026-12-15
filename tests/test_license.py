@@ -118,8 +118,25 @@ class LicenseTests(unittest.TestCase):
             self.assertEqual(service.dispatch("tasks.list", {})["items"], [])
             with self.assertRaisesRegex(AppError, "激活码"):
                 service.operation("test-operation", "tasks.create", lambda: {"created": True})
+            for method in ("libraries", "list", "open", "import", "create_library", "rename", "delete", "download"):
+                with self.subTest(method=method), self.assertRaisesRegex(AppError, "激活码"):
+                    service.dispatch("materials." + method, {})
+
             self.activate()
             self.assertTrue(service.operation("test-operation", "tasks.create", lambda: {"created": True})["created"])
+            folder = paths.root / "test-library"
+            folder.mkdir()
+            library = service.dispatch("materials.create_library", {"directory": str(folder)})["id"]
+            source = paths.root / "test.png"
+            source.write_bytes(b"image")
+            service.dispatch("materials.import", {"library_id": library, "paths": [str(source)]})
+            self.assertEqual([item["name"] for item in service.dispatch("materials.list", {"library_id": library})["items"]],
+                             ["test.png"])
+
+            self.now += 7 * DAY
+            with self.assertRaisesRegex(AppError, "离线授权已到期"):
+                service.dispatch("materials.list", {"library_id": library})
+            self.assertEqual((folder / source.name).read_bytes(), b"image")
             service.close()
 
 

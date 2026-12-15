@@ -22,7 +22,7 @@ export default function Activation({
 }) {
   const messages: Record<LicenseStatus["state"], string> = {
     disabled: "",
-    unactivated: uiText("输入激活码后即可下载素材和创建投稿任务。"),
+    unactivated: uiText("输入激活码后即可管理和下载素材，以及创建投稿任务。"),
     active: uiText("软件已激活。"),
     offline: uiText("正在使用已保存的授权，联网后会自动续验。"),
     offline_expired: uiText("离线授权已到期，请联网续验。"),

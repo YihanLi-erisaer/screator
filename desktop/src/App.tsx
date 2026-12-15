@@ -280,6 +280,7 @@ export default function App() {
   const [connectionError, setConnectionError] = useState("");
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const licenseLocked = licenseStatus?.allowed === false;
+  const materialsAvailable = licenseStatus?.allowed === true;
   const [busy, setBusy] = useState(false);
   const [batchAction, setBatchAction] = useState<"cancel" | "retry" | null>(
     null,
@@ -422,6 +423,8 @@ export default function App() {
           request<LicenseStatus>("license.status")
             .then((status) => { if (alive) setLicenseStatus(status); })
             .catch(() => {});
+        } else {
+          setLicenseStatus({ required: false, allowed: true, state: "disabled" });
         }
         await Promise.all([loadConfig(false), refreshAccount()]);
         request("system.diagnostics")
@@ -582,13 +585,13 @@ export default function App() {
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        if (connected && !licenseLocked)
+        if (connected && !licenseLocked && (page !== "materials" || materialsAvailable))
           setNewTask(page === "materials" ? "download" : "publish");
       }
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, [connected, licenseLocked, page]);
+  }, [connected, licenseLocked, materialsAvailable, page]);
 
   useEffect(() => {
     if (!shutdownStarted) return;
@@ -855,7 +858,10 @@ export default function App() {
                   onClick={() =>
                     setNewTask(page === "materials" ? "download" : "publish")
                   }
-                  disabled={!connected || busy || shutdownStarted || licenseLocked}
+                  disabled={
+                    !connected || busy || shutdownStarted || licenseLocked ||
+                    (page === "materials" && !materialsAvailable)
+                  }
                 >
                   <Plus size={17} />
                   {uiText(
@@ -933,7 +939,7 @@ export default function App() {
               </div>
             }
           >
-            {page === "materials" && (
+            {page === "materials" && materialsAvailable && (
               <Materials
                 action={action}
                 busy={busy}

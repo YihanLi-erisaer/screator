@@ -255,6 +255,8 @@ class DesktopService:
         handler = handlers.get(method)
         if handler is None:
             raise AppError("不支持的方法：" + str(method))
+        if method.startswith("materials."):
+            self.license.require()
         return handler(**params)
 
     def health(self):
