@@ -2014,28 +2014,25 @@ pre {
   margin-bottom: 16px;
 }
 
-.activation-card h2,
-.activation-card form {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.activation-card .section-body {
+  display: grid;
+  gap: 12px;
+}
+
+.activation-card .section-body > .help {
+  margin: 0;
 }
 
 .activation-card form {
-  flex-wrap: wrap;
   align-items: end;
 }
 
-.activation-card label {
-  flex: 0 1 360px;
-}
-
-.activation-card input {
-  display: block;
-  width: 100%;
-  margin-top: 4px;
+.activation-card .field {
+  flex: 1 1 260px;
+  max-width: 360px;
 }
 
 .activation-card [role="alert"] {
-  margin-top: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }

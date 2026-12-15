@@ -56,42 +56,49 @@ export default function Activation({
 
   return (
     <section className="settings-card activation-card" aria-labelledby={inputId + "-title"}>
-      <h2 id={inputId + "-title"}><KeyRound size={18} /> {uiText("软件激活")}</h2>
-      <p role="status">{messages[status.state]}</p>
-      {status.expires_at && (
-        <p className="help">
-          {uiText("授权有效期至 {p0}", { p0: formatDateTime(status.expires_at * 1000) })}
-        </p>
-      )}
-      {status.state === "offline" && status.offline_until && (
-        <p className="help">
-          {uiText("离线可用至 {p0}", { p0: formatDateTime(status.offline_until * 1000) })}
-        </p>
-      )}
-      {status.state !== "active" && (
-        <form onSubmit={(event) => void run(event)}>
-          {canActivate && (
-            <label htmlFor={inputId}>
-              {uiText("激活码")}
-              <input
-                id={inputId}
-                autoComplete="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                maxLength={100}
-                value={code}
-                placeholder="SC-XXXX-XXXX-XXXX-XXXX-XXXX"
-                onChange={(event) => setCode(event.target.value)}
-                disabled={busy || paused}
-              />
-            </label>
-          )}
-          <button className="primary" disabled={busy || paused || (canActivate && !code.trim())}>
-            {canActivate ? uiText("激活软件") : uiText("重新检查授权")}
-          </button>
-        </form>
-      )}
-      {error && <p role="alert">{uiText(error)}</p>}
+      <div className="section-title">
+        <div className="service-icon" aria-hidden="true"><KeyRound size={20} /></div>
+        <div>
+          <h2 id={inputId + "-title"}>{uiText("软件激活")}</h2>
+          <p role="status">{messages[status.state]}</p>
+        </div>
+      </div>
+      <div className="section-body">
+        {status.expires_at && (
+          <p className="help">
+            {uiText("授权有效期至 {p0}", { p0: formatDateTime(status.expires_at * 1000) })}
+          </p>
+        )}
+        {status.state === "offline" && status.offline_until && (
+          <p className="help">
+            {uiText("离线可用至 {p0}", { p0: formatDateTime(status.offline_until * 1000) })}
+          </p>
+        )}
+        {status.state !== "active" && (
+          <form className="button-row" onSubmit={(event) => void run(event)}>
+            {canActivate && (
+              <label className="field" htmlFor={inputId}>
+                {uiText("激活码")}
+                <input
+                  id={inputId}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  maxLength={100}
+                  value={code}
+                  placeholder="SC-XXXX-XXXX-XXXX-XXXX-XXXX"
+                  onChange={(event) => setCode(event.target.value)}
+                  disabled={busy || paused}
+                />
+              </label>
+            )}
+            <button className="primary" disabled={busy || paused || (canActivate && !code.trim())}>
+              {canActivate ? uiText("激活软件") : uiText("重新检查授权")}
+            </button>
+          </form>
+        )}
+        {error && <p className="error-text" role="alert">{uiText(error)}</p>}
+      </div>
     </section>
   );
 }
