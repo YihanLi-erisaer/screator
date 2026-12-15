@@ -285,7 +285,15 @@ export async function request(method: string, params: any): Promise<any> {
     tasks[0].publications![0].error = "";
     return { ready: true };
   }
-  if (method === "system.health") return { protocol_version: 2 };
+  if (method === "system.health") return {
+    protocol_version: 2,
+    capabilities: new URLSearchParams(location.search).has("activation") ? ["license_v1"] : [],
+  };
+  if (method === "license.status") return { required: true, allowed: false, state: "unactivated" };
+  if (method === "license.activate") {
+    if (params.code !== "SC-PREVIEW-TEST") throw new Error("激活码无效或已超过兑换期限。");
+    return { required: true, allowed: true, state: "active", expires_at: Date.now() / 1000 + 86400 };
+  }
   if (method === "translation.status")
     return {
       local: {

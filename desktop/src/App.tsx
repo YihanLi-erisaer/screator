@@ -101,6 +101,7 @@ import {
 } from "./i18n";
 import { Materials, LibraryPicker, savedLibrary } from "./Materials";
 import { ImagePostForm, PostImages, type PostImage } from "./ImagePost";
+import Activation, { type LicenseStatus } from "./Activation";
 import { XiaohongshuAccountPanel, type XiaohongshuStatus } from "./Xiaohongshu";
 
 const SetupWizard = lazy(() => import("./SetupWizard"));
@@ -277,6 +278,8 @@ export default function App() {
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [connected, setConnected] = useState(false);
   const [connectionError, setConnectionError] = useState("");
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
+  const licenseLocked = licenseStatus?.allowed === false;
   const [busy, setBusy] = useState(false);
   const [batchAction, setBatchAction] = useState<"cancel" | "retry" | null>(
     null,
@@ -415,6 +418,11 @@ export default function App() {
           setConnected(true);
           setConnectionError("");
         }
+        if (result.capabilities?.includes("license_v1")) {
+          request<LicenseStatus>("license.status")
+            .then((status) => { if (alive) setLicenseStatus(status); })
+            .catch(() => {});
+        }
         await Promise.all([loadConfig(false), refreshAccount()]);
         request("system.diagnostics")
           .then((value) => {
@@ -434,6 +442,7 @@ export default function App() {
         return;
       }
       if (shutdownRef.current) return;
+      if (event.event === "license.changed") setLicenseStatus(event.payload);
       if (event.event === "accounts.changed") void refreshAccount();
       if (event.event === "queue.changed") {
         setQueue((old: any) =>
@@ -573,13 +582,13 @@ export default function App() {
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        if (connected)
+        if (connected && !licenseLocked)
           setNewTask(page === "materials" ? "download" : "publish");
       }
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, [connected, page]);
+  }, [connected, licenseLocked, page]);
 
   useEffect(() => {
     if (!shutdownStarted) return;
@@ -825,7 +834,7 @@ export default function App() {
                     <button
                       className="secondary"
                       disabled={
-                        !connected || busy || shutdownStarted || allTotal === 0
+                        !connected || busy || shutdownStarted || licenseLocked || allTotal === 0
                       }
                       title={uiText(
                         "重试全部失败、取消和中断任务，沿用原投稿模式；部分成功任务仅恢复未完成目标至待预览。",
@@ -846,7 +855,7 @@ export default function App() {
                   onClick={() =>
                     setNewTask(page === "materials" ? "download" : "publish")
                   }
-                  disabled={!connected || busy || shutdownStarted}
+                  disabled={!connected || busy || shutdownStarted || licenseLocked}
                 >
                   <Plus size={17} />
                   {uiText(
@@ -914,6 +923,9 @@ export default function App() {
               </div>
             )}
           </div>
+          {licenseStatus?.required && (licenseLocked || page === "settings") && (
+            <Activation status={licenseStatus} onChange={setLicenseStatus} paused={shutdownStarted} />
+          )}
           <Suspense
             fallback={
               <div className="help" role="status">
@@ -1363,7 +1375,7 @@ export default function App() {
                           <button
                             className="secondary"
                             onClick={() => setNewTask("publish")}
-                            disabled={!connected}
+                            disabled={!connected || licenseLocked}
                           >
                             <Plus size={16} />
                             {uiText("添加第一个任务")}

@@ -1,11 +1,13 @@
 """Run with the desktop virtual environment; outputs an onedir worker."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from sysconfig import get_path
 
 root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(root))
 
 
 def windows_branding_options():
@@ -45,6 +47,19 @@ command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--one
            "--collect-all", "keyring", "--collect-all", "qrcode", "--collect-all", "playwright", "--collect-all", "screator.translation"]
 if sys.platform == "win32":
     command.extend(windows_branding_options())
+license_url = os.environ.get("SCREATOR_LICENSE_URL", "").strip()
+license_key = os.environ.get("SCREATOR_LICENSE_PUBLIC_KEY", "").strip()
+if license_url or license_key:
+    from screator.license import license_config
+    license_config(license_url, license_key)
+    if not license_url.startswith("https://"):
+        raise ValueError("Packaged licensing requires HTTPS")
+license_build = root / "build/worker-config"
+license_build.mkdir(parents=True, exist_ok=True)
+(license_build / "_screator_license_build.py").write_text(
+    f"URL = {license_url!r}\nPUBLIC_KEY = {license_key!r}\n", encoding="utf-8"
+)
+command.extend(["--paths", str(license_build)])
 # The Codex Python runtime loads this PEM beside ssl.py when creating a TLS context.
 rejected_cas = Path(get_path("stdlib")) / "codex-rejected-cas.pem"
 if rejected_cas.is_file():

@@ -1,0 +1,12 @@
+{
+  "functionRoot": "./functions",
+  "functions": [
+    {
+      "name": "license",
+      "type": "HTTP",
+      "runtime": "Nodejs24.14",
+      "timeout": 10,
+      "installDependency": true
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 
 版本：`v1.0.0alpha`。提供 React + Tauri 原生桌面应用，连接现有 Python 视频业务。Windows 安装包和免安装应用的使用及构建见 [Windows 安装与打包](../docs/Windows安装与打包.md)；Apple Silicon 原生运行与 DMG 构建见 [macOS 安装与打包](../docs/macOS安装与打包.md)。
 
+配置了授权服务的安装包支持激活码。发码、部署和构建说明见 [screator 手工发码与激活服务](../services/license/README.md)。
+
 ## 在当前电脑启动
 
 双击项目根目录的 **`启动桌面版.cmd`** 直接运行已打包的 `dist/windows/screator/screator.exe`，不会启动 Node、Cargo 或 Vite 开发服务。若未构建，请先运行 `打包Windows.cmd`。

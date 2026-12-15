@@ -23,6 +23,7 @@ from screator.db import Task, TaskStore
 from screator.desktop_auth import LoginSession, account_status, validate_login
 from screator.desktop_settings import DISPLAY_SETTINGS, DesktopSettings, atomic_json
 from screator.exceptions import AppError
+from screator.license import LicenseService
 from screator.process_manager import creation_options
 from screator.scheduler import Scheduler
 from screator.accounts import AccountService
@@ -39,7 +40,7 @@ def parse_urls(text):
     return [parse_single_video_url(text)]
 
 class DesktopService:
-    def __init__(self, paths, emit, vault=None, config=None):
+    def __init__(self, paths, emit, vault=None, config=None, license_service=None):
         self.paths, self.output = paths, emit
         self._closed = False
         self.logs = deque(maxlen=1500)
@@ -50,6 +51,7 @@ class DesktopService:
         self.login = None
         self.auth_state = {"status": "idle"}
         self.config = config or DesktopSettings(paths, vault)
+        self.license = license_service or LicenseService(self.emit)
         self.owner_lock = FileLock(paths.root / "execution.lock")
         self.owner_lock.__enter__()
         try:
@@ -69,7 +71,7 @@ class DesktopService:
             self.social = {platform: SocialUploadService(self.store, self.config, self.emit, platform) for platform in PLATFORMS}
             from screator.xiaohongshu import XiaohongshuService
             self.xiaohongshu = XiaohongshuService(self.store, self.config, self.emit)
-            self.scheduler = Scheduler(self.store, self.config, self.emit, self.accounts, self.douyin, self.acfun, self.youtube_upload, self.social, self.xiaohongshu)
+            self.scheduler = Scheduler(self.store, self.config, self.emit, self.accounts, self.douyin, self.acfun, self.youtube_upload, self.social, self.xiaohongshu, self.license.require)
             self.scheduler.materials = self.materials
         except BaseException:
             self.owner_lock.__exit__(None, None, None)
@@ -89,6 +91,7 @@ class DesktopService:
         self._closed = False
         os.environ["SCREATOR_BIN_DIR"] = str(paths.resources / "bin")
         self.apply_environment()
+        self.license.start()
 
     def apply_environment(self):
         os.environ["SCREATOR_HWACCEL"] = self.config.values["hwaccel"]
@@ -173,6 +176,9 @@ class DesktopService:
         if self.scheduler.closing and method not in ("system.prepare_shutdown", "system.shutdown_status"):
             raise AppError("应用正在退出。")
         handlers = {
+            "license.status": self.license.status,
+            "license.activate": self.license.activate,
+            "license.renew": self.license.renew,
             "materials.libraries": self.materials.libraries, "materials.create_library": self.materials.create,
             "materials.list": self.materials.list, "materials.rename": self.materials.rename,
             "materials.import": self.materials.import_files,
@@ -255,6 +261,7 @@ class DesktopService:
         from screator.db import SCHEMA_VERSION
         capabilities = ["single_url", "account_lanes", "graceful_shutdown", "local_translation_v1", "douyin_sync_v1", "acfun_sync_v1", "youtube_sync_v1", "social_sync_v1", "materials_v1", "local_publish_v1", "image_posts_v1"]
         capabilities.append("xiaohongshu_sync_v1")
+        capabilities.append("license_v1")
         return {"protocol_version": 2, "schema_version": SCHEMA_VERSION, "account_limit": 5,
                 "capabilities": capabilities,
                 "migration_notes": self.migration_notes, "version": __version__,
@@ -421,6 +428,7 @@ class DesktopService:
                 return previous
             if self.scheduler.closing:
                 raise AppError("应用正在退出。")
+            self.license.require()
             if preflight:
                 preflight()
             with self.store.transaction():
@@ -1092,6 +1100,7 @@ class DesktopService:
         return self._batch_tasks(operation_id, "tasks.cancel_all")
 
     def retry_all(self, operation_id):
+        self.license.require()
         return self._batch_tasks(operation_id, "tasks.retry_all")
 
     def _batch_tasks(self, operation_id, method):
@@ -1533,6 +1542,7 @@ class DesktopService:
     def close(self):
         if self._closed:
             return
+        self.license.close()
         self.login_cancel()
         self.youtube_upload.close()
         self.translation_jobs.close()

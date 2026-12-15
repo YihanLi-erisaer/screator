@@ -94,6 +94,7 @@ class AccountLane:
                 if self.scheduler.closing: item.cancel.set()
                 with self.scheduler.context(item):
                     events.check_cancelled()
+                    self.scheduler.require_license()
                     if self.platform == "douyin":
                         from screator.douyin import AuthRequired, RateLimited
                         try:
@@ -175,13 +176,15 @@ class AccountLane:
 
 
 class Scheduler:
-    def __init__(self, store, config, emit, accounts, douyin=None, acfun=None, youtube_upload=None, social=None, xiaohongshu=None):
+    def __init__(self, store, config, emit, accounts, douyin=None, acfun=None, youtube_upload=None, social=None,
+                 xiaohongshu=None, require_license=lambda: None):
         self.store, self.config, self.emit, self.accounts = store, config, emit, accounts
         self.douyin = douyin
         self.acfun = acfun
         self.youtube_upload = youtube_upload
         self.social = social or {}
         self.xiaohongshu = xiaohongshu
+        self.require_license = require_license
         self.guard = threading.RLock()
         self.active, self.upload_lanes = {}, {}
         self.closing = False
@@ -509,8 +512,9 @@ class Scheduler:
                     item.running = True
                     item.running_action = stage
                 with self.context(item):
+                    events.check_cancelled()
+                    self.require_license()
                     if stage == "download":
-                        events.check_cancelled()
                         if item.job.task.source_kind == "material":
                             from screator.materials import download
                             self.store.update(item.task_id, status="downloading")
